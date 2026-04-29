@@ -97,6 +97,20 @@ def chat_with_agent(
     multiple_tool_calls=False,  # Whether to allow multiple tool calls in a single response
     max_tool_calls=40,  # Maximum number of tool calls allowed in a single response, -1 for unlimited
 ):
+    # Anthropic models route to the SDK-native adapter so we get structured
+    # tool_use / tool_result content blocks instead of regex-over-prose.
+    # OpenAI / Gemini / unknown models fall through to the LiteLLM prose loop below.
+    if isinstance(model, str) and model.startswith("anthropic/"):
+        from agent.llm_withtools_native import chat_with_agent_native
+        return chat_with_agent_native(
+            msg=msg,
+            model=model,
+            msg_history=msg_history,
+            logging=logging,
+            tools_available=tools_available,
+            max_tool_calls=max_tool_calls,
+        )
+
     get_response_fn = get_response_from_llm
     # Construct message
     if msg_history is None:

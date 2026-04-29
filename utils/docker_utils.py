@@ -112,30 +112,20 @@ def build_container(
     Build the Docker image with proxy and host networking, then run it interactively.
     """
     try:
-        # Set up proxy environment
-        proxy_env = {
-            "https_proxy": "http://fwdproxy:8080",
-            "http_proxy": "http://fwdproxy:8080",
-            "ftp_proxy": "http://fwdproxy:8080",
-            "http_no_proxy": ".facebook.com|.tfbnw.net|*.fb.com",
-        }
-
         # Check if we need to rebuild
         image_exists = any(
             image_name in tag for img in client.images.list() for tag in img.tags
         )
         if force_rebuild or not image_exists:
             safe_log(
-                "Building the Docker image with proxy and host networking...",
+                "Building the Docker image with host networking...",
                 verbose=verbose,
             )
             image, logs = client.images.build(
                 path=repo_path,  # <-- This points to the directory containing Dockerfile
                 tag=image_name,
                 rm=True,
-                network_mode="host",
                 nocache=force_rebuild,
-                buildargs=proxy_env,
             )
             for log_entry in logs:
                 if "stream" in log_entry:
