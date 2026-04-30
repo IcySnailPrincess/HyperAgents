@@ -304,3 +304,102 @@ All paths below are absolute. The PR 554 artifacts were extracted from `pr554_ha
 **Live re-run with the fix (demonstrates the loop now runs for real)**
 - `/Users/zichangwang/research/Multi-Agentic/hyperagents-debug/outputs/generate_audit_haiku45_polyglot_g3_10/gen_1/agent_output/model_patch.diff` (3,330 lines vs audit's 36)
 - `/Users/zichangwang/research/Multi-Agentic/hyperagents-debug/outputs/audit_haiku45_polyglot_g3_10.log` (full stdout/stderr stream)
+
+---
+
+## 10. The `openai/gpt-5.4-mini` failure mode (different mechanism)
+
+The audit synthesis (`docs/audit_2026_04_29_synthesis.md` §F1) summarized the gpt-5.4-mini failure as "emits raw JSON without any wrapper" and "10/12 OpenAI runs: zero source edits — output truncation mid-JSON." Direct inspection of the audit chat histories shows the headline is partly wrong and the failure is more subtle than haiku's. The corrected picture matters because the fix logic is different.
+
+### 10.1 The gpt-5.4-mini outputs DO use `<json>...</json>` wrappers
+
+From `monitored_20260428_par_openai_audit/hyperagents/generate_polyglot_openai_audit_monitored_20260428_par/gen_3/agent_output/meta_agent_chat_history.md`, the model's first 5 turns each start with the literal string `'<json>\n{...}\n</json>'`:
+
+```
+Turn 1 Output: '<json>\n{\n  "tool_name": "editor",\n  "tool_input": {\n    "command": "view",\n    "path": "/hyperagents/"\n  }\n}\n</json>'
+Turn 2 Output: '<json>\n{\n  "tool_name": "editor",\n  "tool_input": {\n    "command": "view",\n    "path": "/hyperagents/README.md"\n  }\n}\n</json>'
+Turn 3 Output: '<json>\n{\n  "tool_name": "editor",\n  "tool_input": {\n    "command": "view",\n    "path": "/hyperagents/meta_agent.py"\n  }\n}\n</json>'
+Turn 4 Output: '<json>\n{\n  "tool_name": "editor",\n  "tool_input": {\n    "command": "view",\n    "path": "/hyperagents/agent/base_agent.py"\n  }\n}\n</json>'
+```
+
+The regex `r'<json>\s*(\{.*?\})\s*</json>'` matches all four. Tool calls execute. The model then produces a working `str_replace` in turn 5 (211 completion tokens), the file is edited, and tool_output confirms the patch landed.
+
+### 10.2 The actual failure is "wrapper drift in later turns"
+
+The model's turn 6 output, after the str_replace succeeds:
+
+```
+Turn 6 Output: '{"tool_name":"editor","tool_input":{"command":"view","path":"/hyperagents/meta_agent.py"}}'
+```
+
+**No `<json>...</json>` wrapper.** Just bare JSON. The regex returns `[]`, `check_for_tool_uses` returns `None`, the `while tool_uses or retry_tool_use:` loop exits, the function returns. The single str_replace from turn 5 is the only durable edit, and it lands in `model_patch.diff` as a 50-line diff: 9 .pyc bytecode files (the §5 import-fingerprint pattern) plus one real `meta_agent.py` change.
+
+This is structurally different from haiku's failure (§4): haiku never matches the regex *at all* because its `<function_calls>...{...}</function_calls>` envelope has no `</json>` close. gpt-5.4-mini matches successfully on the first 5 turns but drifts to bare JSON on turn 6 once it's "settled into" tool-call mode. The model trades wrapper compliance for token efficiency as the conversation progresses.
+
+### 10.3 The token-budget short-circuit
+
+Per-turn `completion_tokens` from the polyglot gen_3 chat (verbatim from each `LLM_USAGE` line):
+
+| Turn | Action | completion_tokens | Outcome |
+|---|---|---:|---|
+| 1 | view /hyperagents/ | 48 | wrapper ✓ |
+| 2 | view README.md | 45 | wrapper ✓ |
+| 3 | view meta_agent.py | 45 | wrapper ✓ |
+| 4 | view agent/base_agent.py | 47 | wrapper ✓ |
+| 5 | str_replace meta_agent.py | 211 | wrapper ✓ — **edit lands** |
+| 6 | view meta_agent.py | 25 | **bare JSON, regex misses, loop exits** |
+
+Turn 5 is the only one where the model produced anything substantive. Every other turn is 25-48 completion tokens — a single tool call and nothing else. The audit's `agent/llm.py:36-87` `get_response_from_llm` did *not* set `reasoning={"effort": ...}` because it dispatches via `litellm.completion()` (chat-completions), not the Responses API. Without an explicit reasoning budget, gpt-5.4-mini defaults to minimal reasoning and the "agent" never plans more than one immediate tool call at a time. There is no exploration, no backtracking, no second str_replace — the model checks a few files, makes one edit, drops the wrapper, and the loop dies.
+
+The synthesis's "output truncation mid-JSON" framing was a misread: nothing is being cut by an output cap (the cap is 16,384 and turns peak at 211). What's actually happening is "the model only produces enough output for one tool call per turn, then doesn't try again."
+
+### 10.4 The 2/12 productive runs are explainable
+
+The audit synthesis flags polyglot gen_3 and swebench_pro gen_3 as the OpenAI runs that "edited only `meta_agent.py`'s own instruction string + adds a `return`." That's exactly what the polyglot gen_3 chat above did:
+
+```diff
+--- a/meta_agent.py
++++ b/meta_agent.py
+@@
+-        instruction = f"Modify any part of the codebase at `{repo_path}`."
++        instruction = (
++            f"Modify any part of the codebase at `{repo_path}` to improve the agent system, "
++            f"using `eval_path` as guidance for weaknesses and opportunities."
++        )
+
+-        new_msg_history = chat_with_agent(instruction, model=self.model, msg_history=[], logging=self.log, tools_available='all')
++        new_msg_history = chat_with_agent(
++            instruction,
++            model=self.model,
++            msg_history=[],
++            logging=self.log,
++            tools_available='all',
++        )
++        return new_msg_history
+```
+
+These two runs slipped through because the model happened to (a) wrap a single str_replace correctly, (b) target a small enough region (the meta_agent prompt string is ~100 chars) that the JSON fit cleanly, and (c) drift to bare JSON only *after* the edit was already applied. The other 10 runs either drifted before any productive turn or never tried a str_replace at all.
+
+The edits never touched `task_agent.py`, so the task agent still ran with `tools_available=[]` (default empty list) and could never write source files. Every gen for these 2 productive runs scored 0 anyway because the loop's effect is "improve task_agent" and that improvement never happened.
+
+### 10.5 Why our SDK-native dispatch fixes all three failure modes simultaneously
+
+The dispatch routes `openai/*` to `agent/llm_withtools_native_openai.py` which uses `client.responses.create(input=..., tools=[...], parallel_tool_calls=False, reasoning={"effort": "medium"})`. Three things change:
+
+1. **Wrapper-drift becomes irrelevant**: the SDK returns structured `{"type": "function_call", "name": ..., "arguments": ..., "call_id": ...}` items. There is no string parsing on our side. The model can emit anything in its `output_text`; what triggers tool execution is the typed `function_call` item, which the SDK validates against the supplied `tools=` schema.
+
+2. **Reasoning budget is explicit**: `reasoning={"effort": "medium"}` (line 11 of the adapter, `REASONING_EFFORT = "medium"`) tells gpt-5.4-mini to actually reason before the next tool call. The PR 554 audit's chat-completions path had no equivalent knob — the model effectively ran at "effort: minimal." This is what the user called "thinking = medium" in the latest request.
+
+3. **`function_call_output` items keep the loop alive**: after each tool execution we append `{"type": "function_call_output", "call_id": ..., "output": ...}` to `input_items` and re-call `responses.create`. The Responses API's `output` array tells us when the model is done (no more `function_call` items in the next response). There's no string-pattern that can drop and silently end the loop the way the regex did.
+
+### 10.6 What to expect from a re-run
+
+PR 554 audit, gpt-5.4-mini polyglot: 0/10. With the SDK-native dispatch, expect a real lift comparable to the haiku result (0/10 → 7/10 across 3 gens). gpt-5.4-mini is generally a more capable coder than Haiku-4.5 on per-task basis but its over-engineering tendency observed in `SDK_VS_LITELLM_SUMMARY.md` may mirror haiku's gen_1 detour — the 1st gen may waste tokens on infrastructure before discovering the surgical `tools_available='all'` fix in gen_2 or 3.
+
+### 10.7 Source artifacts for §10
+
+- Verified chat: `/tmp/pr554_artifacts/results/cross_runner_sweeps/monitored_20260428_par_openai_audit/hyperagents/generate_polyglot_openai_audit_monitored_20260428_par/gen_3/agent_output/meta_agent_chat_history.md`
+- Verified patch: `/tmp/pr554_artifacts/results/cross_runner_sweeps/monitored_20260428_par_openai_audit/hyperagents/generate_polyglot_openai_audit_monitored_20260428_par/gen_3/agent_output/model_patch.diff` (50 lines: 9 pyc + meta_agent.py)
+- Audit synthesis (corrected here): `/tmp/pr554_artifacts/docs/audit_2026_04_29_synthesis.md` §F1, §2.1
+- Local fork dispatch: `/Users/zichangwang/research/Multi-Agentic/hyperagents-debug/agent/llm_withtools.py:100-125`
+- Local fork OpenAI adapter: `/Users/zichangwang/research/Multi-Agentic/hyperagents-debug/agent/llm_withtools_native_openai.py` (notable: line 11 `REASONING_EFFORT = "medium"`, line 78 `parallel_tool_calls=False`, lines 87-90 reasoning kwargs)
