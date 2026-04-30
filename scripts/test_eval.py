@@ -65,11 +65,32 @@ def main():
         score, gen_name = best
         print(f"Best training gen: {gen_name} (training accuracy={score})")
 
-    gen_dir = args.run_dir / gen_name
-    hyperagents_dir = gen_dir / "hyperagents"
+    # generate_loop.py never materializes a per-gen <gen>/hyperagents tree on
+    # disk — it stores gen_initial/hyperagents (the base) plus per-gen
+    # agent_output/model_patch.diff files, and the harness applies the patch
+    # chain inside each task container. Reconstruct that here: pass the
+    # gen_initial tree as root_dir + the cumulative patch chain (recorded in
+    # the chosen gen's metadata.json) as model_patch_paths.
+    hyperagents_dir = args.run_dir / "gen_initial" / "hyperagents"
     if not hyperagents_dir.is_dir():
-        sys.exit(f"Patched hyperagents tree not found at {hyperagents_dir}")
-    print(f"Evaluating agent code at: {hyperagents_dir}")
+        sys.exit(f"Base hyperagents tree not found at {hyperagents_dir}")
+    metadata_path = args.run_dir / gen_name / "metadata.json"
+    if not metadata_path.is_file():
+        sys.exit(f"metadata.json not found at {metadata_path}")
+    metadata = json.load(open(metadata_path))
+    patch_files = list(metadata.get("prev_patch_files", [])) + list(
+        metadata.get("curr_patch_files", [])
+    )
+    # Resolve any relative patch paths against the repo root (matches the
+    # convention generate_loop.py uses when invoking harness_polyglot).
+    patch_files = [
+        str((REPO_ROOT / p).resolve()) if not os.path.isabs(p) else p
+        for p in patch_files
+    ]
+    print(f"Evaluating with base tree: {hyperagents_dir}")
+    print(f"Applying {len(patch_files)} patch(es) from {gen_name}'s chain:")
+    for p in patch_files:
+        print(f"  {p}")
 
     test_subset_path = REPO_ROOT / "domains" / "polyglot" / "subsets" / "test.json"
     test_task_list = json.load(open(test_subset_path))
@@ -91,7 +112,7 @@ def main():
         num_samples=-1,
         max_workers=args.max_workers,
         model_name_or_path=args.model_name,
-        model_patch_paths=None,
+        model_patch_paths=patch_files,
         num_evals=1,
         num_evals_parallel=1,
         pred_dname=str(args.output_dir),
