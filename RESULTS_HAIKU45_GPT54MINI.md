@@ -180,11 +180,35 @@ Cost estimates rough (~3-5× the 3-gen pilot cost). Real numbers will be in the 
 
 ## 8. What this run shows
 
-1. **The PR 554 0-edit failures were transport bugs, not capability ceilings.** Both Haiku-4.5 and gpt-5.4-mini-medium can drive a productive meta-agent loop once the regex parser is bypassed via SDK-native dispatch. The audit headline of 1/40 haiku and 0/40 openai underrepresented model capability by 5-9×.
+1. **The PR 554 0-edit failures were not capability ceilings — but the failure mechanisms differ between the two models.** Both runs are addressed by our SDK-native dispatch, but the precise diagnosis is different (see §8.1 below). Either way, the audit headline of 1/40 haiku and 0/40 openai underrepresented model capability by 5-9×.
 2. **The meta-agent loop is real but noisy.** Gen-over-gen score is non-monotonic — the meta-agent breaks working code as often as it improves it. Picking parents by accuracy alone can pick a `gen_initial` (zero baseline) over a `gen_2` (the fix), undoing progress. A simple "always pick best-so-far as parent" heuristic would likely beat the current selector on these runs.
 3. **Haiku is a stronger meta-agent than gpt-5.4-mini-medium** at this task on this scaffold. Haiku peaks at 9/10 vs 5/10 for gpt-5.4-mini, and finds the fix earlier (gen_2 vs gen_4 absolute peak).
 4. **Reasoning-medium may not be enough for gpt-5.4-mini's full strength.** The audit's chat histories showed completion_tokens stuck at 45-51 for many runs — pre-thinking-mode default. Our adapter uses medium, which already showed a real lift over the audit (5/10 vs 0/10), but `effort: high` is worth trying as a follow-up if the held-out test eval underwhelms.
 5. **The harness needs a per-task wall-clock timeout.** 3 python tasks already wedged 1-2h each in the haiku test_eval. That's an HA-side fix, not a swarms one — but worth flagging if these baselines are run in the future.
+
+### 8.1 Failure mechanisms — they're not the same bug
+
+**Haiku-4.5 — 100% transport (regex parser).**
+- Model emits `<function_calls>\n<json>\n{...}\n</function_calls>` — Anthropic's native `<function_calls>` envelope replaces the prose protocol's `</json>` close tag with `</function_calls>`. The closing `</json>` is **literally absent** from the output.
+- Regex `<json>\s*(\{.*?\})\s*</json>` requires `</json>`. Never matches.
+- `tool_uses=None`, loop exits turn 1, **zero tool calls executed across 12/12 audit runs**, $0.0026 each, agent capability never exercised.
+- Pure parser/transport bug. See `PYC_ONLY_DIFF_ANALYSIS.md` §3-9 for the full trace.
+
+**gpt-5.4-mini — transport (wrapper drift) + reasoning-budget config, stacked.**
+- (a) **Wrapper drift** — emits proper `<json>...{...}...</json>` in turns 1-5 (regex matches, tool calls execute), then drifts to bare `{...}` in turn 6+ (regex misses, loop exits). So a few turns DO run productively before the loop dies. This is why 2/12 audit runs ended up with small `meta_agent.py` edits — they got one productive `str_replace` in before the wrapper dropped.
+- (b) **No reasoning budget set** — the audit's `agent/llm.py:36-87` `get_response_from_llm` dispatches via `litellm.completion()` (chat-completions API), which has no `reasoning={"effort": ...}` knob. gpt-5.4-mini defaulted to minimal reasoning. Per-turn `completion_tokens` for most audit runs sat at 45-51 — exactly enough for one tool call and nothing else. No planning, no exploration, no second `str_replace`.
+- (c) Even if (a) were fixed but (b) wasn't, the model would still give up after a few turns. And vice versa — even with reasoning enabled, the wrapper drift would still drop the loop early. Both must be fixed.
+- See `PYC_ONLY_DIFF_ANALYSIS.md` §10 for the full trace including verbatim turn-by-turn chat output.
+
+**How the SDK-native dispatch fixes each:**
+
+| Failure mode | Fix mechanism |
+|---|---|
+| Haiku `</json>` missing | Anthropic `messages.create(tools=[...])` returns typed `tool_use` content blocks. No string parsing. The model can emit anything in `text` blocks; what triggers tool execution is the typed `tool_use` block validated against the supplied `tools=` schema. |
+| gpt-5.4-mini wrapper drift | OpenAI Responses API returns typed `function_call` items in `response.output`. Same story — no regex, no wrapper to lose. |
+| gpt-5.4-mini no-reasoning | `agent/llm_withtools_native_openai.py:11 REASONING_EFFORT = "medium"` and the corresponding `reasoning={"effort": REASONING_EFFORT}` kwarg in the `responses.create` call. This is what the user's "thinking = medium" knob refers to; bumpable to `"high"` if needed. |
+
+So calling all of this "transport bugs" is fair shorthand for "fixed by the SDK-native dispatch," but the literal mechanism for openai is two stacked problems (regex AND reasoning config) where fixing only one wouldn't recover the loop.
 
 ---
 
