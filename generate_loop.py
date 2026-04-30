@@ -585,7 +585,7 @@ def generate(
                     str(max_generation - current_genid),
                     *(
                         # If domain is polyglot, for a fair comparison with DGM
-                        ["--model", "anthropic/claude-sonnet-4-5-20250929"] if domains == ["polyglot"] else []
+                        ["--model", os.environ.get("HA_META_MODEL", "anthropic/claude-sonnet-4-5-20250929")] if domains == ["polyglot"] else []
                     ),
                 ]
 

@@ -117,7 +117,7 @@ def process_entry(entry, out_dname, model_name_or_path, model_patch_paths, root_
             "--outdir", f"/{REPO_NAME}/",
             "--test_description", test_description,
             "--language", entry['language'],
-            "--model", "anthropic/claude-sonnet-4-5-20250929",
+            "--model", os.environ.get("HA_TASK_MODEL", "anthropic/claude-sonnet-4-5-20250929"),
         ]
         exec_result = container.exec_run(cmd, environment=env_vars, workdir='/testbed/')
         log_container_output(exec_result)
