@@ -84,7 +84,21 @@ def get_response_from_llm(
         for msg in new_msg_history
     ]
 
-    return response_text, new_msg_history, {}
+    # Token usage info for accounting; callers can ignore or aggregate.
+    usage = getattr(response, 'usage', None) or {}
+    if usage:
+        try:
+            info = {
+                'model': model,
+                'prompt_tokens': int(getattr(usage, 'prompt_tokens', 0) or 0),
+                'completion_tokens': int(getattr(usage, 'completion_tokens', 0) or 0),
+                'total_tokens': int(getattr(usage, 'total_tokens', 0) or 0),
+            }
+        except Exception:
+            info = {}
+    else:
+        info = {}
+    return response_text, new_msg_history, info
 
 
 if __name__ == "__main__":

@@ -71,8 +71,20 @@ def check_for_tool_uses(response):
     for match in matches:
         try:
             tool_use = json.loads(match)
-            if 'tool_name' not in tool_use or 'tool_input' not in tool_use:
+            if 'tool_name' not in tool_use:
                 continue  # Skip invalid tool use
+            if 'tool_input' not in tool_use:
+                # Recovery for models (e.g. Claude Haiku 4.5) that emit
+                # {"tool_name": "...", <param>: <value>, ...} with params at
+                # top level instead of nested under "tool_input". Treat all
+                # remaining keys as the tool_input dict so the loop still
+                # fires the call.
+                tool_use = {
+                    'tool_name': tool_use['tool_name'],
+                    'tool_input': {k: v for k, v in tool_use.items() if k != 'tool_name'},
+                }
+                if not tool_use['tool_input']:
+                    continue
             tool_uses.append(tool_use)
         except json.JSONDecodeError:
             continue  # Skip malformed JSON blocks
@@ -109,6 +121,7 @@ def chat_with_agent(
         tools_dict = {tool['info']['name']: tool for tool in all_tools}
         system_msg = f"{get_tooluse_prompt([tool['info'] for tool in all_tools])}\n\n"
         num_tool_calls = 0
+        token_totals = {'prompt': 0, 'completion': 0, 'total': 0, 'turns': 0}
 
         # Call API
         logging(f"Input: {repr(msg)}")
@@ -118,7 +131,12 @@ def chat_with_agent(
             msg_history=new_msg_history,
         )
         logging(f"Output: {repr(response)}")
-        # logging(f"Info: {repr(info)}")
+        if info:
+            logging(f"Usage: model={info.get('model')} prompt={info.get('prompt_tokens')} completion={info.get('completion_tokens')} total={info.get('total_tokens')}")
+            token_totals['prompt'] += info.get('prompt_tokens', 0)
+            token_totals['completion'] += info.get('completion_tokens', 0)
+            token_totals['total'] += info.get('total_tokens', 0)
+            token_totals['turns'] += 1
 
         # Tool use
         tool_uses = check_for_tool_uses(response)
@@ -161,7 +179,12 @@ def chat_with_agent(
                 msg_history=new_msg_history,
             )
             logging(f"Output: {repr(response)}")
-            # logging(f"Info: {repr(info)}")
+            if info:
+                logging(f"Usage: model={info.get('model')} prompt={info.get('prompt_tokens')} completion={info.get('completion_tokens')} total={info.get('total_tokens')}")
+                token_totals['prompt'] += info.get('prompt_tokens', 0)
+                token_totals['completion'] += info.get('completion_tokens', 0)
+                token_totals['total'] += info.get('total_tokens', 0)
+                token_totals['turns'] += 1
 
             # Check for next tool use
             tool_uses = check_for_tool_uses(response)
@@ -171,6 +194,7 @@ def chat_with_agent(
         logging(f"Error: {str(e)}")
         raise e
 
+    logging(f"Usage_summary: turns={token_totals['turns']} prompt_total={token_totals['prompt']} completion_total={token_totals['completion']} total={token_totals['total']}")
     return new_msg_history
 
 if __name__ == "__main__":
