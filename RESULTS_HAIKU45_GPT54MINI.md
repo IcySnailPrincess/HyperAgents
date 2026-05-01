@@ -329,6 +329,23 @@ kwargs["parallel_tool_calls"] = False                   # actively suppresses pa
 
 **Conclusion**: approach D is semantically equivalent to approach B on H1, H2, H4, and on H3 for HA's actual tools. The H5 parallel-tool-calls divergence makes approach D *more* HA-faithful, not less. The haiku gen_1 crash is variance, matching the documented "meta-agent breaks working code" pattern (§4.2). With openai 3-gen confirming approach D works (gen_2=gen_3=2/10), the approach is validated end-to-end at the transport level.
 
+### 6.4.2 Six more hypotheses checked (H6-H11) — all clear
+
+After the initial four, six additional hypotheses were raised to rule out subtler semantic divergence. All confirmed clear:
+
+| H | Hypothesis | Verdict | Evidence |
+|---|---|---|---|
+| **6** | Prose-protocol residue in HA's prompts (instructions still telling the model to emit `<json>`) | ⚠️ Residue exists in `task_agent.py:19-31` BUT for a different purpose | The remaining `<json>{"response": ...}</json>` in `task_agent.py`'s instruction is for the FINAL-ANSWER format extracted by `utils/common.py:extract_jsons` (called from `task_agent.py:37`), not for tool-call parsing. The terminal `<json>{"response": ...}</json>` wrapper my new `chat_with_agent` synthesizes (lines 147-159) preserves this shape exactly, regardless of what the model emitted during the tool loop. **Same residue exists in approach B; not a B-vs-D divergence.** Worth knowing about: HA's design has dual purposes for `<json>` (tool-call protocol AND final-answer wrapper); we removed the first, the second still works. |
+| **7** | `should_retry_tool_use` legacy logic causing wasted retries under `tools=` mode | ✅ Deleted | `grep -n "should_retry\|retry" agent/llm_withtools.py` returns nothing. The new loop exits cleanly on `not tool_calls or finish != "tool_calls"` — no retry on `(tool_calls=[], finish='stop')` (model deliberately didn't call a tool). |
+| **8** | The message shape we hand litellm doesn't match what litellm expects | ✅ Live-verified | Constructed the exact multi-turn shape `chat_with_agent` sends (`{"role":"assistant","content":"","tool_calls":[{"id","type":"function","function":{"name","arguments"}}]}` + `{"role":"tool","tool_call_id":...,"content":...}`) and round-tripped through `litellm.completion`. Turn 2 returned `finish='stop'` with natural-language text. Even with `assistant.content=None` (Haiku's typical when just tool-calling), the call worked. |
+| **9** | Task agent and meta agent take different code paths | ✅ Shared | Both `meta_agent.py:4` and `task_agent.py:2` import `chat_with_agent` from `agent.llm_withtools`. **Difference**: meta_agent calls with `tools_available='all'`, task_agent calls with default `tools_available=[]` (no tools). This is HA upstream design — meta-agent edits task_agent.py to enable tools. Same in B and D. |
+| **10** | `parallel_tool_calls=False` causes silent oddities for Anthropic (which doesn't support that param) | ✅ Live-verified | Live `litellm.completion(..., parallel_tool_calls=False)` against haiku-4.5 returned cleanly with `finish='tool_calls'`, `tool_calls=1`. `litellm.drop_params=True` correctly silently drops the unrecognized param. |
+| **11** | `tool_choice="auto"` lets model decline to call when prose protocol forced calls | ✅ Equivalent | HA's upstream `get_tooluse_prompt` text said "Use only one tool **(if needed)**" — soft, not forced. The model could already decline to call under prose protocol. `tool_choice="auto"` matches that semantic exactly. (Could switch to `"required"` if we want to force tool use; not done.) |
+
+### 6.4.3 Net conclusion
+
+After 11 hypothesis checks across two rounds, **no semantic difference between approach B and approach D was found** beyond the H5 parallel-tool-calls behavior, which makes approach D *more* HA-upstream-faithful (single tool per turn, matching `tool_uses[:1]` at the original `agent/llm_withtools.py:163`). The haiku gen_1 crash in approach D's 3-gen validation is **genuine meta-agent reasoning variance** — same documented "meta-agent breaks working code" pattern as approach B's 6/10 zero-score gens (§4.2 — gens 4, 5, 6, 7, 9 all 0/10 in approach B's 10-gen run). Approach D's gpt-5.4-mini 3-gen reaching 2/10 at gen_2-3 is on par with approach B's openai trajectory at the same gen count. **Validated end-to-end.**
+
 ---
 
 ## 7. Held-out test eval (paused at 88/166 on approach B)
