@@ -12,6 +12,7 @@ MAX_TOKENS = 16384
 
 CLAUDE_MODEL = "anthropic/claude-sonnet-4-5-20250929"
 CLAUDE_HAIKU_MODEL = "anthropic/claude-3-haiku-20240307"
+CLAUDE_HAIKU45_MODEL = "anthropic/claude-haiku-4-5-20251001"
 CLAUDE_35NEW_MODEL = "anthropic/claude-3-5-sonnet-20241022"
 OPENAI_MODEL = "openai/gpt-4o"
 OPENAI_MINI_MODEL = "openai/gpt-4o-mini"
@@ -21,6 +22,7 @@ OPENAI_O4MINI_MODEL = "openai/o4-mini"
 OPENAI_GPT52_MODEL = "openai/gpt-5.2"
 OPENAI_GPT5_MODEL = "openai/gpt-5"
 OPENAI_GPT5MINI_MODEL = "openai/gpt-5-mini"
+OPENAI_GPT54MINI_MODEL = "openai/gpt-5.4-mini"
 GEMINI_3_MODEL = "gemini/gemini-3-pro-preview"
 GEMINI_MODEL = "gemini/gemini-2.5-pro"
 GEMINI_FLASH_MODEL = "gemini/gemini-2.5-flash"
@@ -101,6 +103,8 @@ if __name__ == "__main__":
         ("OPENAI_GPT52_MODEL", OPENAI_GPT52_MODEL),
         ("OPENAI_GPT5_MODEL", OPENAI_GPT5_MODEL),
         ("OPENAI_GPT5MINI_MODEL", OPENAI_GPT5MINI_MODEL),
+        ("OPENAI_GPT54MINI_MODEL", OPENAI_GPT54MINI_MODEL),
+        ("CLAUDE_HAIKU45_MODEL", CLAUDE_HAIKU45_MODEL),
         ("GEMINI_3_MODEL", GEMINI_3_MODEL),
         ("GEMINI_MODEL", GEMINI_MODEL),
         ("GEMINI_FLASH_MODEL", GEMINI_FLASH_MODEL),
