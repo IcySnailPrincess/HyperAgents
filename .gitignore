@@ -1,2 +1,21 @@
 outputs/
 outputs_os/
+
+# Secrets
+.env
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtualenv
+venv_nat/
+venv/
+
+# Benchmark data (cloned/generated, not source)
+domains/polyglot/SWE-bench/
+domains/polyglot/polyglot-benchmark/
+domains/polyglot/polyglot_benchmark_metadata.json
+domains/polyglot/subsets/test.json
+domains/polyglot/logs/
