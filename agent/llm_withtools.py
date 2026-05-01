@@ -58,6 +58,7 @@ def chat_with_agent(
 
     logging(f"Input: {repr(msg)}")
     num_tool_calls = 0
+    token_totals = {'prompt': 0, 'completion': 0, 'total': 0, 'turns': 0}
 
     try:
         while True:
@@ -81,6 +82,16 @@ def chat_with_agent(
             msg_obj = response.choices[0].message
             finish = response.choices[0].finish_reason
             logging(f"Output: {repr(msg_obj.content)}  finish_reason={finish}")
+            usage = getattr(response, 'usage', None)
+            if usage is not None:
+                pt = int(getattr(usage, 'prompt_tokens', 0) or 0)
+                ct = int(getattr(usage, 'completion_tokens', 0) or 0)
+                tt = int(getattr(usage, 'total_tokens', 0) or 0)
+                logging(f"Usage: model={model} prompt={pt} completion={ct} total={tt}")
+                token_totals['prompt'] += pt
+                token_totals['completion'] += ct
+                token_totals['total'] += tt
+                token_totals['turns'] += 1
 
             # Append the assistant turn (with tool_calls if any) so the next
             # call sees the full conversation context.
@@ -130,6 +141,8 @@ def chat_with_agent(
     except Exception as e:
         logging(f"Error: {str(e)}")
         raise
+
+    logging(f"Usage_summary: turns={token_totals['turns']} prompt_total={token_totals['prompt']} completion_total={token_totals['completion']} total={token_totals['total']}")
 
     # Convert back to HA's [{role, text}] shape so callers like
     # task_agent.py:37 (extract_jsons) keep working unchanged.
