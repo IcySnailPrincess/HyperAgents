@@ -3,6 +3,7 @@ import logging
 import os
 import tarfile
 import threading
+import time
 import warnings
 from pathlib import Path
 from typing import Optional, Union
@@ -12,6 +13,62 @@ from docker.models.containers import Container
 from docker.types import Mount
 
 from utils.constants import REPO_NAME
+
+
+def _wait_for_container_gone(client, container_name, timeout=30):
+    """After ``existing.remove(force=True)``, the daemon's removal is async.
+    Block until the container name is no longer registered, so a subsequent
+    ``containers.run`` with the same name doesn't race against an in-flight
+    delete. Returns True if gone, False on timeout."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            client.containers.get(container_name)
+        except docker.errors.NotFound:
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def _run_container_with_retry(client, run_kwargs, max_attempts=3):
+    """Wrap ``client.containers.run`` with retry-on-409.
+
+    Multiple parallel runs sharing the daemon can race when removing +
+    recreating the same-named meta-agent container across generations.
+    The 409 we care about is specifically:
+        "removal of container <id> is already in progress"
+    Retry with linear backoff up to ``max_attempts`` times. Other errors
+    (image not found, OOM, etc.) propagate immediately."""
+    last_err = None
+    for attempt in range(max_attempts):
+        try:
+            return client.containers.run(**run_kwargs)
+        except docker.errors.APIError as e:
+            msg = str(e).lower()
+            is_409_remove_race = (
+                "409" in msg
+                and (
+                    "is already in progress" in msg
+                    or "container name" in msg
+                )
+            )
+            last_err = e
+            if not is_409_remove_race or attempt == max_attempts - 1:
+                raise
+            backoff = 5 * (attempt + 1)
+            time.sleep(backoff)
+            # Best-effort: if the conflicting container is in the way,
+            # try to clear it explicitly before the next attempt.
+            try:
+                stale = client.containers.get(run_kwargs.get("name", ""))
+                stale.remove(force=True)
+                _wait_for_container_gone(client, run_kwargs.get("name", ""), timeout=15)
+            except docker.errors.NotFound:
+                pass
+            except Exception:
+                pass
+    if last_err:
+        raise last_err
 
 warnings.filterwarnings(
     "ignore",
@@ -149,6 +206,9 @@ def build_container(
         try:
             existing = client.containers.get(container_name)
             existing.remove(force=True)
+            # Block until the daemon's async remove actually completes;
+            # otherwise the subsequent run can race and 409.
+            _wait_for_container_gone(client, container_name)
             safe_log(f"Removed existing container '{container_name}'.", verbose=verbose)
         except docker.errors.NotFound:
             pass
@@ -303,9 +363,9 @@ def build_container(
             else:
                 # Docker with nvidia runtime
                 run_kwargs["device_requests"] = device_requests
-                container = client.containers.run(**run_kwargs)
+                container = _run_container_with_retry(client, run_kwargs)
         else:
-            container = client.containers.run(**run_kwargs)
+            container = _run_container_with_retry(client, run_kwargs)
         safe_log(f"Container '{container_name}' started successfully.", verbose=verbose)
 
         # Verify GPU access if GPU was requested

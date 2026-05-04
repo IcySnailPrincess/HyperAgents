@@ -2,17 +2,17 @@
 _DOCKERFILE_BASE = r"""
 FROM buildpack-deps:jammy
 
-# Install Python 3.11
+# Install Python 3.10 (Ubuntu 22.04 default) and other system deps.
+# Tests run inside conda envs (test_spec.py:181/202/220), so the system
+# Python version is only for tooling outside conda; deadsnakes Python 3.11
+# was redundant. Dropped because launchpad.net/keyserver.ubuntu.com are
+# unreachable from some hosts and add-apt-repository hangs forever.
 RUN apt-get update && apt-get install -y \
-    software-properties-common \
     cmake \
     libboost-all-dev \
-    && add-apt-repository ppa:deadsnakes/ppa \
-    && apt-get update \
-    && apt-get install -y \
-    python3.11 \
-    python3.11-venv \
-    python3.11-dev \
+    python3 \
+    python3-venv \
+    python3-dev \
     python3-pip \
     ca-certificates-java \
     openjdk-21-jdk \

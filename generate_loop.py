@@ -1,6 +1,7 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
 import argparse
+from agent.llm import meta_model_from_env
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -91,7 +92,13 @@ def run_harness_polyglot(root_dir, output_dir, genid, skip_staged_eval=False, nu
             output_dir=eval_output_dir,
             root_dir=root_dir,
         )
-        report_polyglot(output_dir=eval_output_dir, run_keyword=model_name_or_path, expected_num_tasks=len(test_task_list + test_task_list_more))
+        task_list = test_task_list + test_task_list_more
+        # expected_num_tasks must reflect what was ACTUALLY attempted (num_samples
+        # cap), not the full benchmark size. Upstream passed len(task_list) which
+        # under-reports accuracy_score by the cap ratio (e.g., 10/60 instead of
+        # 10/10) when the medium stage runs with --eval_samples set.
+        expected_num_tasks = min(num_samples, len(task_list)) if num_samples > 0 else len(task_list)
+        report_polyglot(output_dir=eval_output_dir, run_keyword=model_name_or_path, expected_num_tasks=expected_num_tasks)
 
     # Update metadata
     update_node_metadata(output_dir, genid, {"run_full_eval": run_next_eval})
@@ -564,6 +571,7 @@ def generate(
                     container_agentoutput_folder,
                 ]
             else:
+                meta_model = meta_model_from_env()
                 command = [
                     "timeout",
                     "21600",  # 6h timeout
@@ -584,8 +592,12 @@ def generate(
                     "--iterations_left",
                     str(max_generation - current_genid),
                     *(
-                        # If domain is polyglot, for a fair comparison with DGM
-                        ["--model", os.environ.get("HA_META_MODEL", "anthropic/claude-sonnet-4-5-20250929")] if domains == ["polyglot"] else []
+                        # Always pass --model from env. Upstream gated this on
+                        # `domains == ["polyglot"]` but generate() is called
+                        # with polyglot stripped (line ~903), so the gate was
+                        # never True for polyglot runs — meta-agent silently
+                        # used CLAUDE_MODEL default.
+                        ["--model", meta_model] if meta_model else []
                     ),
                 ]
 

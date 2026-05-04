@@ -154,7 +154,7 @@ fi
 # SIGHUP and detaches from the shell so a tty close can't kill the tree.
 # (macOS doesn't ship setsid; nohup is sufficient here.)
 echo "Launching $RUN_ID against $MODEL (max_gen=$MAX_GEN, resume=${RESUME_FROM:-fresh}) — log: $LOG_PATH"
-nohup gtimeout 50400 python generate_loop.py "${PYTHON_ARGS[@]}" > "$LOG_PATH" 2>&1 &
+nohup timeout 50400 python generate_loop.py "${PYTHON_ARGS[@]}" > "$LOG_PATH" 2>&1 &
 
 PID=$!
 disown $PID 2>/dev/null || true

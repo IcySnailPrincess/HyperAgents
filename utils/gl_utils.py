@@ -283,7 +283,9 @@ def setup_initial_gen(
     }
     if "polyglot" not in domains:
         excluded_files.add("run_task_agent.py")
-    excluded_patterns = ["venv*", "__pycache__*", "*.png", "outputs_os*"]
+    # ".venv*" is the modern uv default; without it the 7-8 GB .venv gets
+    # copied into every gen_initial/hyperagents tree per run.
+    excluded_patterns = ["venv*", ".venv*", "__pycache__*", "*.png", "outputs_os*"]
     if "ensemble" not in optimize_option or not any(can_domain_ensembled(d) for d in domains) and not copy_root_dir:
         excluded_patterns.append("*ensemble*")
     if not edit_select_parent and not copy_root_dir:
@@ -304,7 +306,7 @@ def setup_initial_gen(
         if os.path.isdir(os.path.join("./domains", folder_name)) and not any(folder_name in d for d in domains)
     })
     excluded_files_domains = {}
-    excluded_patterns_domains = ["venv*", "__pycache__*", "*.png"]
+    excluded_patterns_domains = ["venv*", ".venv*", "__pycache__*", "*.png"]
 
     # Function to ignore specific files/directories
     source_root = os.path.abspath(copy_root_dir or "./")

@@ -29,6 +29,20 @@ GEMINI_FLASH_MODEL = "gemini/gemini-2.5-flash"
 
 litellm.drop_params=True
 
+def meta_model_from_env():
+    """Return the model id for the meta-agent.
+
+    Reads HA_META_MODEL or HYPERAGENTS_META_MODEL; falls back to CLAUDE_MODEL.
+    Used by generate_loop.py to pass --model to run_meta_agent.py
+    unconditionally (the upstream conditional was unreachable for polyglot
+    runs because line 903 strips polyglot from `domains` before generate()).
+    """
+    import os
+    return os.getenv("HA_META_MODEL") or os.getenv("HYPERAGENTS_META_MODEL") or CLAUDE_MODEL
+
+
+
+
 @backoff.on_exception(
     backoff.expo,
     (requests.exceptions.RequestException, json.JSONDecodeError, KeyError),
